@@ -47,6 +47,7 @@ public/              Arquivos estáticos (+ .assetsignore do Worker)
 workers/app/         Worker único: index.js (fetch + queue fino + scheduled),
                      contact-producer.js (form -> fila),
                      contact-consumer.js (dedupe -> workflow + e-mails ao time),
+                     contact-filter.js (filtro anti-spam por campanha/mensagem repetida),
                      contact-classifier.js (clef-flash),
                      contact-history.js (histórico agrupado por email),
                      auto-reply.js (decisão de tom + LLM + template),
@@ -67,17 +68,21 @@ dist/                Build (gerado, gitignored)
    honeypot finge sucesso sem enfileirar).
 3. Consumer salva no D1 (`INSERT OR IGNORE`) e dispara 1 `ContactWorkflow`.
 4. Workflow carrega o histórico do email (agrupado por `LOWER(email)`, apenas
-   contatos anteriores) e classifica com clef-flash em 2 perguntas: `tipo`
+   contatos anteriores), aplica primeiro um filtro determinístico anti-spam
+   (campanhas conhecidas e mensagens repetidas em vários emails) e depois
+   classifica com clef-flash em 2 perguntas: `tipo`
    (`real_contact` | `phishing_scam` | `spam`, com preempção phishing > spam)
    e `idioma` (PT | EN | outro — conteúdo real em outro idioma vira
    `suspicious_language`). Erro ou confiança < 0.6 → `unclassified`.
 5. `real_contact` → gera resposta com Workers AI (llama-4-scout, fallback
-   qwen3.8-27b e glm-4.7-flash), envia ao visitante via Resend e notifica o
-   time com o texto da resposta. Se a geração falhar, nada é enviado e o time
-   recebe o contato marcado para resposta manual.
-6. Demais classes → resumo diário (cron 12:00 UTC = 09h BRT) com contagens +
-   top 20. O resumo também lista os contatos reais com a resposta automática
-   enviada e **não é enviado quando não há nenhum contato na janela**.
+   qwen3.8-27b e glm-4.7-flash) e envia ao visitante via Resend. Não há
+   e-mail imediato ao time: o contato real aparece somente no resumo diário.
+   Se a geração falhar, nada é enviado e o resumo diário destaca a falha para
+   resposta manual.
+6. Demais classes (incluindo os filtrados como `spam`) → resumo diário
+   (cron 12:00 UTC = 09h BRT) com contagens + top 20. O resumo também lista os
+   contatos reais com a resposta automática enviada e **não é enviado quando
+   não há nenhum contato na janela**.
 
 ## Resposta automática
 

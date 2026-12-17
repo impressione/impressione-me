@@ -10,6 +10,7 @@ workers/
     index.js             entrypoint (fetch + queue fino + scheduled)
     contact-producer.js  form -> fila
     contact-consumer.js  dedupe D1 -> workflow.create (+ e-mails ao time)
+    contact-filter.js    filtro anti-spam (campanhas + mensagem repetida)
     contact-classifier.js  clef-flash (fail-closed)
     contact-history.js   histórico por email (LOWER(email))
     auto-reply.js        decisão de tom + geração com fallback de LLMs
@@ -46,6 +47,8 @@ deploy do PR falhava). Deploy manual local: `npm run deploy`.
 
 ## Resposta automática
 
+- Antes do clef-flash, `contact-filter.js` classifica como `spam` campanhas
+  conhecidas e mensagens repetidas em vários e-mails, sem gastar IA.
 - `real_contact` → `contact-history.js` carrega o histórico agrupado por
   `LOWER(email)`; `auto-reply.js` decide o tom e gera o texto com
   llama-4-scout, caindo para qwen3.8-27b e glm-4.7-flash.
@@ -54,8 +57,8 @@ deploy do PR falhava). Deploy manual local: `npm run deploy`.
   e o time recebe o contato para resposta manual.
 - Envio ao visitante via Resend (`resend.js`, `RESEND_API_KEY` secret). O
   binding `send_email` segue só para o e-mail ao time.
-- O resumo diário inclui os contatos reais com a resposta enviada e não é
-  enviado quando a janela não tem nenhum contato.
+- Contatos reais não disparam e-mail imediato ao time; aparecem apenas no
+  resumo diário, junto com a resposta enviada (ou a falha).
 
 ## Testes locais
 
