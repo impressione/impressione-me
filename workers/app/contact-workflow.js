@@ -1,6 +1,6 @@
 import { WorkflowEntrypoint } from "cloudflare:workers";
 import { classifyContact } from "./contact-classifier.js";
-import { sendNewContactEmail } from "./contact-consumer.js";
+import { filterSpamContact } from "./contact-filter.js";
 import { loadContactHistory } from "./contact-history.js";
 import { decideAutoReply, generateAutoReply } from "./auto-reply.js";
 import { saveReply, markReplySent, markReplyFailed } from "./contact-replies.js";
@@ -26,14 +26,20 @@ export class ContactWorkflow extends WorkflowEntrypoint {
       loadContactHistory(this.env.DB, contact),
     );
 
-    const cls = await step.do(
-      "classify",
-      {
-        retries: { limit: 3, delay: "10 seconds", backoff: "exponential" },
-        timeout: "2 minutes",
-      },
-      () => classifyContact(this.env.AI, contact),
+    const prefiltered = await step.do("prefilter-spam", () =>
+      filterSpamContact(this.env.DB, contact),
     );
+
+    const cls =
+      prefiltered ??
+      (await step.do(
+        "classify",
+        {
+          retries: { limit: 3, delay: "10 seconds", backoff: "exponential" },
+          timeout: "2 minutes",
+        },
+        () => classifyContact(this.env.AI, contact),
+      ));
 
     await step.do("record-classification", () =>
       this.env.DB.prepare(
@@ -99,17 +105,15 @@ export class ContactWorkflow extends WorkflowEntrypoint {
         }
       }
 
-      await step.do("notify", () =>
-        sendNewContactEmail(this.env, contact, undefined, { reply, history }),
-      );
-      await step.do("mark-emailed", () =>
-        this.env.DB.prepare(
-          "UPDATE contacts SET emailed_at = ? WHERE id = ?",
-        )
-          .bind(new Date().toISOString(), contactId)
-          .run(),
-      );
-      return { emailed: true, replied, type: cls.type, tone: decision.tone };
+      // Sem e-mail imediato ao time: o contato real aparece apenas no resumo
+      // diário, junto com a resposta automática enviada ao visitante.
+      return {
+        emailed: false,
+        replied,
+        type: cls.type,
+        tone: decision.tone,
+        via: "daily-summary",
+      };
     }
 
     // Não-real: encerra aqui; o contato aparece no resumo diário (cron).
